@@ -1527,14 +1527,25 @@ body{background:#0b1417;color:var(--ink);font-family:Inter,"Segoe UI",Arial,sans
 }
 
 [data-theme="light"] .markdown-content pre {
-    background: #18372f;
-    color: #e1f5e9;
-    border-color: #315a49;
+    background: #e9efeb;
+    color: #254438;
+    border: 1px solid #d1ddd5;
+    font-size: 15px;
+    line-height: 1.6;
 }
 
-[data-theme="light"] .markdown-content code {
+[data-theme="light"] .markdown-content :not(pre) > code {
     background: #e1eee6;
     color: #245e48;
+}
+
+[data-theme="light"] .markdown-content pre code {
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    font-size: inherit;
 }
 
 [data-theme="light"] .markdown-content blockquote {
@@ -1596,4 +1607,18 @@ body{background:#0b1417;color:var(--ink);font-family:Inter,"Segoe UI",Arial,sans
     color: #247c60;
 
     border: 1px solid #dce6df;
+}
+.markdown-content a.citation {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, currentColor 9%, transparent);
+    font-size: 0.85em;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.2s ease;
+}
+
+.markdown-content a.citation:hover {
+    background: color-mix(in srgb, currentColor 20%, transparent);
 }

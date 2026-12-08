@@ -2,6 +2,8 @@
 import os
 import re
 from pathlib import Path
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
 import psycopg
 from psycopg.rows import dict_row
@@ -266,49 +268,129 @@ def publications(request: Request, section_id: int | None = None, author_id: str
         "articles": articles, "page": "publications",
     })
 
-def decorate_citations(text: str) -> str:
-    """Превращает номера источников в кликабельные ссылки."""
-    parts = re.split(
-        r"(?=^##\s+(?:Источники|Список литературы)\s*$)",
-        text,
-        maxsplit=1,
-        flags=re.MULTILINE | re.IGNORECASE,
+def render_article_markdown(text: str) -> str:
+    env = {}
+    tokens = markdown.parse(text, env)
+
+    # Находим заголовок списка источников.
+    bibliography_index = next(
+        (
+            i for i, token in enumerate(tokens[:-1])
+            if token.type == "heading_open"
+            and token.tag in ("h2", "h3")
+            and tokens[i + 1].content.strip().casefold()
+            in ("источники", "список литературы")
+        ),
+        None,
     )
 
-    if len(parts) != 2:
-        return text
+    if bibliography_index is None:
+        return markdown.render(text)
 
-    body, bibliography = parts
+    bibliography_line = tokens[bibliography_index].map[1]
 
-    source_pattern = (
-        r"^(\d+)\.\s+\[[^\]]+\]"
-        r"\((?:<([^>]+)>|([^)]+))\)"
-    )
+    # Собираем номера источников и их URL.
+    sources = {}
 
-    sources = {
-        int(match.group(1)): match.group(2) or match.group(3)
-        for match in re.finditer(
-            source_pattern, bibliography, re.MULTILINE
+    for line in text.splitlines()[bibliography_line:]:
+        entry = re.match(
+            r"^\s*(?:\[(\d+)\]|(\d+)[.)])\s+",
+            line,
         )
-    }
 
-    def replace_citation(match):
-        number = int(match.group(1))
-        url = sources.get(number)
+        if not entry:
+            continue
 
-        if not url:
-            return match.group(0)
+        number = int(entry.group(1) or entry.group(2))
 
-        return f'[{number}](<{url}> "Источник №{number}")'
+        for child in markdown.parseInline(line, env)[0].children or []:
+            if child.type == "link_open":
+                url = child.attrGet("href")
 
-    body = re.sub(
-        r"(?<![\w\[])\[(\d+)\](?!\()",
-        replace_citation,
-        body,
+                if url and url.startswith(("https://", "http://")):
+                    sources[number] = url
+                    break
+
+    # Одиночные ссылки, группы и диапазоны.
+    pattern = re.compile(
+        r"\[(\d+(?:\s*[-–—]\s*\d+)?"
+        r"(?:\s*,\s*\d+(?:\s*[-–—]\s*\d+)?)*)\]"
     )
 
-    return body + bibliography
+    def plain(value):
+        token = Token("text", "", 0)
+        token.content = value
+        return token
 
+    # Обрабатываем только основной текст статьи.
+    for token in tokens[:bibliography_index]:
+        if token.type != "inline" or not token.children:
+            continue
+
+        children = []
+        inside_link = False
+
+        for child in token.children:
+            if child.type == "link_open":
+                inside_link = True
+            elif child.type == "link_close":
+                inside_link = False
+
+            if child.type != "text" or inside_link:
+                children.append(child)
+                continue
+
+            pos = 0
+
+            for match in pattern.finditer(child.content):
+                numbers = []
+
+                for part in match.group(1).split(","):
+                    bounds = [
+                        int(n) for n in re.findall(r"\d+", part)
+                    ]
+
+                    if len(bounds) == 1:
+                        numbers.append(bounds[0])
+                    elif 0 <= bounds[1] - bounds[0] <= 50:
+                        numbers.extend(
+                            range(bounds[0], bounds[1] + 1)
+                        )
+                    else:
+                        numbers = []
+                        break
+
+                if not numbers or not all(n in sources for n in numbers):
+                    continue
+
+                children.append(
+                    plain(child.content[pos:match.start()])
+                )
+
+                for i, number in enumerate(numbers):
+                    if i:
+                        children.append(plain(", "))
+
+                    link = Token("link_open", "a", 1)
+                    link.attrSet("href", sources[number])
+                    link.attrSet("title", f"Источник №{number}")
+                    link.attrSet("class", "citation")
+
+                    children.extend([
+                        link,
+                        plain(str(number)),
+                        Token("link_close", "a", -1),
+                    ])
+
+                pos = match.end()
+
+            children.append(plain(child.content[pos:]))
+
+        token.children = children
+
+    return markdown.renderer.render(
+        tokens, markdown.options, env
+    )
 
 @app.get("/articles/{article_id}", response_class=HTMLResponse)
 def article_page(request: Request, article_id: int):
@@ -325,7 +407,7 @@ def article_page(request: Request, article_id: int):
     ).lstrip()
 
     # HTML внутри Markdown отключён настройкой markdown-it.
-    article["html"] = markdown.render(decorate_citations(body_markdown))
+    article["html"] = render_article_markdown(body_markdown)
 
     return templates.TemplateResponse(
         request,
