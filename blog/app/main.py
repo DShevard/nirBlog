@@ -30,7 +30,7 @@ app.mount(
 
 templates = Jinja2Templates(directory="/app/templates")
 
-markdown = MarkdownIt("commonmark", {"html": False})
+markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
 
 ARTICLES_DIR = Path(
     os.environ.get("ARTICLES_DIR", "/app/content/articles")
@@ -175,7 +175,7 @@ def get_articles(author_id: int | None = None, section_id: int | None = None):
             LEFT JOIN sections s ON a.section_id = s.id
             WHERE (%s::BIGINT IS NULL OR a.author_id = %s)
             AND (%s::BIGINT IS NULL OR a.section_id = %s)
-            ORDER BY a.published_at DESC
+            ORDER BY a.filename ASC
             """,
             (author_id, author_id, section_id, section_id),
         ).fetchall()
@@ -254,6 +254,12 @@ def publications(request: Request, section_id: int | None = None, author_id: str
         raise HTTPException(status_code=400, detail="Некорректный ID автора")
     selected_author_id = int(author_id) if author_id else None
     articles = get_articles(selected_author_id, section_id)
+    if section_id == 5 and len(articles) == 1:
+        return RedirectResponse(
+            url=f"/articles/{articles[0]['id']}",
+            status_code=307,
+        )
+    
     return templates.TemplateResponse(request, "publications.html", {
         "sections": SECTIONS, "section": section, "selected_section_id": section_id,
         "authors": get_authors(), "selected_author_id": selected_author_id,
