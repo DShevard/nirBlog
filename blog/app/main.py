@@ -30,7 +30,7 @@ app.mount(
 
 templates = Jinja2Templates(directory="/app/templates")
 
-markdown = MarkdownIt("commonmark", {"html": False})
+markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
 
 ARTICLES_DIR = Path(
     os.environ.get("ARTICLES_DIR", "/app/content/articles")
@@ -175,7 +175,7 @@ def get_articles(author_id: int | None = None, section_id: int | None = None):
             LEFT JOIN sections s ON a.section_id = s.id
             WHERE (%s::BIGINT IS NULL OR a.author_id = %s)
             AND (%s::BIGINT IS NULL OR a.section_id = %s)
-            ORDER BY a.published_at DESC
+            ORDER BY a.filename ASC
             """,
             (author_id, author_id, section_id, section_id),
         ).fetchall()
@@ -254,11 +254,61 @@ def publications(request: Request, section_id: int | None = None, author_id: str
         raise HTTPException(status_code=400, detail="Некорректный ID автора")
     selected_author_id = int(author_id) if author_id else None
     articles = get_articles(selected_author_id, section_id)
+    if section_id == 5 and len(articles) == 1:
+        return RedirectResponse(
+            url=f"/articles/{articles[0]['id']}",
+            status_code=307,
+        )
+    
     return templates.TemplateResponse(request, "publications.html", {
         "sections": SECTIONS, "section": section, "selected_section_id": section_id,
         "authors": get_authors(), "selected_author_id": selected_author_id,
         "articles": articles, "page": "publications",
     })
+
+def decorate_citations(text: str) -> str:
+    """Превращает номера источников в кликабельные ссылки."""
+    parts = re.split(
+        r"(?=^##\s+(?:Источники|Список литературы)\s*$)",
+        text,
+        maxsplit=1,
+        flags=re.MULTILINE | re.IGNORECASE,
+    )
+
+    if len(parts) != 2:
+        return text
+
+    body, bibliography = parts
+
+    source_pattern = (
+        r"^(\d+)\.\s+\[[^\]]+\]"
+        r"\((?:<([^>]+)>|([^)]+))\)"
+    )
+
+    sources = {
+        int(match.group(1)): match.group(2) or match.group(3)
+        for match in re.finditer(
+            source_pattern, bibliography, re.MULTILINE
+        )
+    }
+
+    def replace_citation(match):
+        number = int(match.group(1))
+        url = sources.get(number)
+
+        if not url:
+            return match.group(0)
+
+        return f'[{number}](<{url}> "Источник №{number}")'
+
+    body = re.sub(
+        r"(?<![\w\[])\[(\d+)\](?!\()",
+        replace_citation,
+        body,
+    )
+
+    return body + bibliography
+
 
 @app.get("/articles/{article_id}", response_class=HTMLResponse)
 def article_page(request: Request, article_id: int):
@@ -275,7 +325,7 @@ def article_page(request: Request, article_id: int):
     ).lstrip()
 
     # HTML внутри Markdown отключён настройкой markdown-it.
-    article["html"] = markdown.render(body_markdown)
+    article["html"] = markdown.render(decorate_citations(body_markdown))
 
     return templates.TemplateResponse(
         request,
