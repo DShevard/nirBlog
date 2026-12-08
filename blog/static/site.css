@@ -1622,3 +1622,22 @@ body{background:#0b1417;color:var(--ink);font-family:Inter,"Segoe UI",Arial,sans
 .markdown-content a.citation:hover {
     background: color-mix(in srgb, currentColor 20%, transparent);
 }
+.markdown-content th:first-child,
+.markdown-content td:first-child {
+    min-width: 65px;
+}
+
+.markdown-content th {
+    overflow-wrap: normal;
+    word-break: normal;
+}
+
+[data-theme="light"] .markdown-content th {
+    background: #e1eee6;
+    color: #173b30;
+}
+
+[data-theme="dark"] .markdown-content th {
+    background: #18372f;
+    color: #e1f5e9;
+}
